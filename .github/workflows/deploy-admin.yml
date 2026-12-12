@@ -1,0 +1,131 @@
+name: Deploy Admin Frontend
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-admin-production
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ${{ secrets.DOCKER_USERNAME }}/teakheirlooms-admin
+  VITE_API_BASE_URL: https://teakheirlooms.com
+  DEPLOY_DIR: /opt/teakheirlooms/deployment
+
+jobs:
+  build-and-push:
+    name: Typecheck, Build & Push Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Verify bundle base path and secret hygiene
+        run: |
+          test -f dist/index.html
+          grep -q "/dashboard/assets/" dist/index.html
+          if grep -rn "http://localhost:8000" dist/assets/; then
+            echo "::error::Localhost API fallback leaked into admin production bundle"
+            exit 1
+          fi
+          if grep -rn "GEMINI_API_KEY" dist/; then
+            echo "::error::GEMINI_API_KEY reference detected in admin bundle"
+            exit 1
+          fi
+
+      - name: Set immutable image tag
+        id: meta
+        run: echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push Docker image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
+          build-args: |
+            VITE_API_BASE_URL=${{ env.VITE_API_BASE_URL }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-ec2:
+    name: Deploy Admin to EC2
+    needs: build-and-push
+    if: ${{ github.event_name == 'workflow_dispatch' && vars.ENABLE_EC2_CD == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Configure SSH with verified host key
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${{ secrets.EC2_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Deploy admin service on EC2
+        run: |
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "${{ env.DEPLOY_DIR }}/scripts/deploy-admin.sh ${{ needs.build-and-push.outputs.image_tag }}"
+
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
+
+  deployment-skipped-notice:
+    name: EC2 Deployment Gate Summary
+    needs: build-and-push
+    if: ${{ needs.build-and-push.result == 'success' && (github.event_name != 'workflow_dispatch' || vars.ENABLE_EC2_CD != 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Report skipped EC2 deployment
+        run: |
+          {
+            echo "### Admin Frontend — Image Built & Pushed (EC2 Deployment Skipped)"
+            echo ""
+            echo "- **Published Image:** \`${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}\`"
+            echo "- **Trigger Event:** \`${{ github.event_name }}\`"
+            echo "- **ENABLE_EC2_CD:** \`${{ vars.ENABLE_EC2_CD || 'unset' }}\`"
+            echo "- **Deployment Status:** Skipped. EC2 deployment runs only on manual \`workflow_dispatch\` when repository variable \`ENABLE_EC2_CD\` is \`true\`."
+          } >> "$GITHUB_STEP_SUMMARY"

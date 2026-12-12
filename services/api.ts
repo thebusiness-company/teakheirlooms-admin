@@ -173,9 +173,9 @@ export const api = {
         }),
       });
     },
-    getProfile: async (): Promise<{user: UserProfile}> => {
+    getProfile: async (): Promise<UserProfile> => {
         // Endpoint: /api/profile/ (from core.urls)
-        return fetchAPI<{user: UserProfile}>('/profile/');
+        return fetchAPI<UserProfile>('/profile/');
     }
   },
   products: {

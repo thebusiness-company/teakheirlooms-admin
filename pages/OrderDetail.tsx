@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, API_URL } from '../services/api';
 import { Order, OrderItem } from '../types';
 import { 
     ArrowLeft, 
@@ -100,7 +100,7 @@ const OrderDetail: React.FC = () => {
         const img = item.product.images[0].image;
         return img.startsWith('http')
             ? img
-            : `${import.meta.env.VITE_API_BASE_URL}${img}`;
+            : `${API_URL}${img}`;
     }
     return null;
 };

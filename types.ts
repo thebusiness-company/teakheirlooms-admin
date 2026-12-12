@@ -7,12 +7,13 @@ export interface AuthResponse {
 }
   
 export interface UserProfile {
-    id: number;
+    id?: number;
     email: string;
     username: string;
     first_name: string;
     last_name: string;
     is_superuser: boolean;
+    is_staff?: boolean;
     phone_number?: string;
     profile_picture?: string;
 }
@@ -37,6 +38,7 @@ export interface SubCategory {
     name: string;
     slug: string;
     category: string; // Slug related field in serializer
+    image?: string;
 }
 
 export interface ProductImage {

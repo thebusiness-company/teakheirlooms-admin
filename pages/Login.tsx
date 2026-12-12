@@ -20,6 +20,13 @@ const Login: React.FC = () => {
       const response = await api.auth.login(username.trim(), password.trim());
       localStorage.setItem('accessToken', response.access);
       localStorage.setItem('refreshToken', response.refresh);
+      const profile = await api.auth.getProfile();
+      if (!profile.is_staff && !profile.is_superuser) {
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem('refreshToken');
+        setError('Access denied. Staff or admin privileges are required.');
+        return;
+      }
       navigate('/');
     } catch (err: any) {
       console.error("Login Error:", err);
