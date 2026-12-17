@@ -12,7 +12,7 @@ concurrency:
 
 env:
   IMAGE_NAME: ${{ secrets.DOCKER_USERNAME }}/teakheirlooms-admin
-  VITE_API_BASE_URL: https://teakheirlooms.com
+  VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://teakheirlooms.com' }}
   DEPLOY_DIR: /opt/teakheirlooms/deployment
 
 jobs:
@@ -23,6 +23,7 @@ jobs:
       contents: read
     outputs:
       image_tag: ${{ steps.meta.outputs.tag }}
+      image_digest: ${{ steps.amd64.outputs.digest }}
 
     steps:
       - name: Checkout repository
@@ -70,6 +71,7 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Build and push Docker image (linux/amd64)
+        id: build_push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -82,10 +84,79 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Resolve and verify linux/amd64 manifest digest
+        id: amd64
+        run: |
+          IMAGE_REF="${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}"
+          ROOT_MANIFEST="$(docker manifest inspect "${IMAGE_REF}")"
+          AMD64_DIGEST="$(ROOT_MANIFEST="${ROOT_MANIFEST}" IMAGE_NAME="${{ env.IMAGE_NAME }}" IMAGE_REF="${IMAGE_REF}" python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+          doc = json.loads(os.environ["ROOT_MANIFEST"])
+          image_name = os.environ["IMAGE_NAME"]
+          image_ref = os.environ["IMAGE_REF"]
+
+          def validate_digest(val, label):
+              if not isinstance(val, str) or not DIGEST_RE.match(val.lower()):
+                  raise SystemExit(f"Invalid {label}: {val!r}")
+              return val.lower()
+
+          if "manifests" in doc:
+              matches = [
+                  m for m in doc.get("manifests", [])
+                  if isinstance(m, dict)
+                  and isinstance(m.get("platform"), dict)
+                  and m["platform"].get("os") == "linux"
+                  and m["platform"].get("architecture") == "amd64"
+              ]
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected 1 linux/amd64 descriptor in OCI index, found {len(matches)}")
+              amd64_digest = validate_digest(matches[0].get("digest"), "linux/amd64 manifest digest")
+              plat_raw = subprocess.check_output(["docker", "manifest", "inspect", f"{image_name}@{amd64_digest}"], text=True)
+              plat_doc = json.loads(plat_raw)
+              cfg_digest = validate_digest(plat_doc.get("config", {}).get("digest"), "platform config.digest")
+          elif "config" in doc:
+              cfg_digest = validate_digest(doc["config"].get("digest"), "single-platform config.digest")
+              verbose_raw = subprocess.check_output(["docker", "manifest", "inspect", "--verbose", image_ref], text=True)
+              vdoc = json.loads(verbose_raw)
+              entries = vdoc if isinstance(vdoc, list) else [vdoc]
+              v_matches = [
+                  e for e in entries
+                  if isinstance(e, dict)
+                  and isinstance(e.get("Descriptor"), dict)
+                  and (not isinstance(vdoc, list) or (
+                      isinstance(e["Descriptor"].get("platform"), dict)
+                      and e["Descriptor"]["platform"].get("os") == "linux"
+                      and e["Descriptor"]["platform"].get("architecture") == "amd64"
+                  ))
+              ]
+              if len(v_matches) != 1:
+                  raise SystemExit(f"Expected 1 linux/amd64 verbose descriptor, found {len(v_matches)}")
+              desc = v_matches[0]["Descriptor"]
+              plat = desc.get("platform") or {}
+              if plat.get("os") not in (None, "linux") or plat.get("architecture") not in (None, "amd64"):
+                  raise SystemExit(f"Single-platform descriptor platform mismatch: {plat!r}")
+              amd64_digest = validate_digest(desc.get("digest"), "Descriptor.digest")
+          else:
+              raise SystemExit("Unsupported registry manifest schema")
+
+          print(f"OCI index/buildx digest: ${{ steps.build_push.outputs.digest }}", file=sys.stderr)
+          print(f"Resolved linux/amd64 manifest digest: {amd64_digest}", file=sys.stderr)
+          print(f"Resolved linux/amd64 config.digest:   {cfg_digest}", file=sys.stderr)
+          print(amd64_digest)
+          PY
+          )"
+          echo "digest=${AMD64_DIGEST}" >> "$GITHUB_OUTPUT"
+
   deploy-ec2:
     name: Deploy Admin to EC2
     needs: build-and-push
-    if: ${{ github.event_name == 'workflow_dispatch' && vars.ENABLE_EC2_CD == 'true' }}
+    if: >-
+      vars.ENABLE_EC2_CD == 'true' &&
+      github.repository == 'thebusiness-company/teakheirlooms-admin' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -100,11 +171,33 @@ jobs:
           printf '%s\n' "${{ secrets.EC2_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
-      - name: Deploy admin service on EC2
+      - name: Deploy admin service on EC2 via controlled entry point
         run: |
+          IMAGE_TAG="${{ needs.build-and-push.outputs.image_tag }}"
+          IMAGE_DIGEST="${{ needs.build-and-push.outputs.image_digest }}"
+          GIT_SHA="${{ github.sha }}"
+          TARGET_DIR="${{ vars.EC2_DEPLOY_DIR || env.DEPLOY_DIR }}"
+
+          if [[ ! "${IMAGE_TAG}" =~ ^sha-[0-9a-f]{12}$ ]]; then
+            echo "::error::Invalid immutable image tag: ${IMAGE_TAG}"
+            exit 1
+          fi
+          if [[ ! "${GIT_SHA}" =~ ^[0-9a-f]{40}$ ]] || [[ "${IMAGE_TAG}" != "sha-${GIT_SHA:0:12}" ]]; then
+            echo "::error::Image tag ${IMAGE_TAG} does not match commit SHA ${GIT_SHA}"
+            exit 1
+          fi
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid linux/amd64 manifest digest: ${IMAGE_DIGEST}"
+            exit 1
+          fi
+          if [[ ! "${TARGET_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid EC2 deploy directory: ${TARGET_DIR}"
+            exit 1
+          fi
+
           ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            "${{ env.DEPLOY_DIR }}/scripts/deploy-admin.sh ${{ needs.build-and-push.outputs.image_tag }}"
+            "${TARGET_DIR}/scripts/deploy.sh admin ${IMAGE_TAG} --sha ${GIT_SHA} --digest ${IMAGE_DIGEST}"
 
       - name: Clean up SSH key
         if: always()
@@ -113,7 +206,9 @@ jobs:
   deployment-skipped-notice:
     name: EC2 Deployment Gate Summary
     needs: build-and-push
-    if: ${{ needs.build-and-push.result == 'success' && (github.event_name != 'workflow_dispatch' || vars.ENABLE_EC2_CD != 'true') }}
+    if: >-
+      needs.build-and-push.result == 'success' &&
+      (vars.ENABLE_EC2_CD != 'true' || github.repository != 'thebusiness-company/teakheirlooms-admin' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -125,7 +220,8 @@ jobs:
             echo "### Admin Frontend — Image Built & Pushed (EC2 Deployment Skipped)"
             echo ""
             echo "- **Published Image:** \`${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}\`"
-            echo "- **Trigger Event:** \`${{ github.event_name }}\`"
+            echo "- **AMD64 Manifest Digest:** \`${{ needs.build-and-push.outputs.image_digest }}\`"
+            echo "- **Trigger Event:** \`${{ github.event_name }}\` (\`${{ github.ref }}\`)"
             echo "- **ENABLE_EC2_CD:** \`${{ vars.ENABLE_EC2_CD || 'unset' }}\`"
-            echo "- **Deployment Status:** Skipped. EC2 deployment runs only on manual \`workflow_dispatch\` when repository variable \`ENABLE_EC2_CD\` is \`true\`."
+            echo "- **Deployment Status:** Skipped. EC2 deployment runs on \`main\` (\`push\` or \`workflow_dispatch\`) in \`thebusiness-company/teakheirlooms-admin\` only when \`ENABLE_EC2_CD\` is \`true\`."
           } >> "$GITHUB_STEP_SUMMARY"
