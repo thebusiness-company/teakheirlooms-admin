@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
-import { Menu, Bell, User } from 'lucide-react';
+import { Menu, Bell } from 'lucide-react';
 
-const Layout: React.FC = () => {
+interface LayoutProps {
+  isStaff?: boolean;
+}
+
+const Layout: React.FC<LayoutProps> = ({ isStaff = true }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
 
@@ -14,12 +18,14 @@ const Layout: React.FC = () => {
 
   const getPageTitle = (pathname: string) => {
       if (pathname === '/') return 'Overview';
+      if (pathname.startsWith('/interior-design-enquiries/')) return 'Enquiry Detail';
+      if (pathname === '/interior-design-enquiries') return 'Interior Design Enquiries';
       return pathname.substring(1).charAt(0).toUpperCase() + pathname.slice(2);
   }
 
   return (
     <div className="flex min-h-screen bg-gray-50">
-      <Sidebar isOpen={sidebarOpen} setIsOpen={setSidebarOpen} />
+      <Sidebar isOpen={sidebarOpen} setIsOpen={setSidebarOpen} isStaff={isStaff} />
 
       <div className="flex-1 flex flex-col lg:ml-64 transition-all duration-300">
         {/* Header */}

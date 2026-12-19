@@ -207,3 +207,40 @@ export interface DashboardStats {
     totalProducts: number;
     totalCustomers: number;
 }
+
+// Interior Design Enquiries
+export type InteriorDesignEnquiryStatus =
+    | 'NEW'
+    | 'CONTACTED'
+    | 'IN_PROGRESS'
+    | 'COMPLETED'
+    | 'CANCELLED';
+
+export interface InteriorDesignEnquiry {
+    reference_id: string;
+    name: string;
+    phone: string;
+    location: string;
+    timeline: string;
+    message: string;
+    status: InteriorDesignEnquiryStatus;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface PaginatedResponse<T> {
+    count: number;
+    next: string | null;
+    previous: string | null;
+    results: T[];
+}
+
+export interface InteriorEnquiryQueryParams {
+    page?: number;
+    page_size?: number;
+    search?: string;
+    status?: InteriorDesignEnquiryStatus | '';
+    date_from?: string;
+    date_to?: string;
+    ordering?: 'created_at' | '-created_at';
+}

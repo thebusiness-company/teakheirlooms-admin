@@ -10,15 +10,17 @@ import {
   Menu,
   X,
   Tags,
-  Grid
+  Grid,
+  MessageSquare
 } from 'lucide-react';
 
 interface SidebarProps {
   isOpen: boolean;
   setIsOpen: (isOpen: boolean) => void;
+  isStaff?: boolean;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen }) => {
+const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, isStaff = false }) => {
   const navigate = useNavigate();
 
   const handleLogout = () => {
@@ -33,6 +35,9 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen }) => {
     { name: 'Categories', path: '/categories', icon: Tags },
     { name: 'Collections & Rooms', path: '/collections', icon: Grid },
     { name: 'Orders', path: '/orders', icon: ShoppingCart },
+    ...(isStaff
+      ? [{ name: 'Interior Design Enquiries', path: '/interior-design-enquiries', icon: MessageSquare }]
+      : []),
     { name: 'Customers', path: '/customers', icon: Users },
     { name: 'Banners & CMS', path: '/cms', icon: ImageIcon },
   ];

@@ -1,4 +1,4 @@
-import { AuthResponse, Product, Order, UserProfile, Category, SubCategory, Customer, HomeBanner, ShopMainBanner, VideoBanner, Blog, Testimonial, ShopCollection, Room, RTShip, HomeCategory } from '../types';
+import { AuthResponse, Product, Order, UserProfile, Category, SubCategory, Customer, HomeBanner, ShopMainBanner, VideoBanner, Blog, Testimonial, ShopCollection, Room, RTShip, HomeCategory, InteriorDesignEnquiry, InteriorDesignEnquiryStatus, PaginatedResponse, InteriorEnquiryQueryParams } from '../types';
 
 // Updated to point to the correct backend API path
 // services/api.ts
@@ -449,5 +449,38 @@ export const api = {
       deleteRTShip: async (id: number): Promise<void> => {
           await fetchAPI(`/RTShip/${id}/`, { method: 'DELETE' });
       }
+  },
+  interiorEnquiries: {
+      list: async (params: InteriorEnquiryQueryParams = {}): Promise<PaginatedResponse<InteriorDesignEnquiry>> => {
+          const query = new URLSearchParams();
+          if (params.page) query.set('page', String(params.page));
+          if (params.page_size) query.set('page_size', String(params.page_size));
+          if (params.search?.trim()) query.set('search', params.search.trim());
+          if (params.status) query.set('status', params.status);
+          if (params.date_from) query.set('date_from', params.date_from);
+          if (params.date_to) query.set('date_to', params.date_to);
+          if (params.ordering) query.set('ordering', params.ordering);
+          const qs = query.toString();
+          return fetchAPI<PaginatedResponse<InteriorDesignEnquiry>>(
+              `/v1/admin/interior-design/enquiries/${qs ? `?${qs}` : ''}`
+          );
+      },
+      getDetail: async (referenceId: string): Promise<InteriorDesignEnquiry> => {
+          return fetchAPI<InteriorDesignEnquiry>(
+              `/v1/admin/interior-design/enquiries/${encodeURIComponent(referenceId)}/`
+          );
+      },
+      updateStatus: async (
+          referenceId: string,
+          status: InteriorDesignEnquiryStatus
+      ): Promise<InteriorDesignEnquiry> => {
+          return fetchAPI<InteriorDesignEnquiry>(
+              `/v1/admin/interior-design/enquiries/${encodeURIComponent(referenceId)}/`,
+              {
+                  method: 'PATCH',
+                  body: JSON.stringify({ status }),
+              }
+          );
+      },
   }
 };
