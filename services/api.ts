@@ -482,5 +482,13 @@ export const api = {
               }
           );
       },
+      delete: async (referenceId: string): Promise<void> => {
+          await fetchAPI<void>(
+              `/v1/admin/interior-design/enquiries/${encodeURIComponent(referenceId)}/`,
+              {
+                  method: 'DELETE',
+              }
+          );
+      },
   }
 };

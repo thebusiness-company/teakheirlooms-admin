@@ -11,9 +11,11 @@ import {
   MapPin,
   MessageSquare,
   Phone,
+  Trash2,
   User,
   XCircle,
 } from 'lucide-react';
+import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 import { api } from '../services/api';
 import {
   InteriorDesignEnquiry,
@@ -52,6 +54,8 @@ const InteriorDesignEnquiryDetail: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -103,6 +107,32 @@ const InteriorDesignEnquiryDetail: React.FC = () => {
       });
     } finally {
       setStatusUpdating(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!enquiry || deleting) return;
+    setDeleting(true);
+    setNotice(null);
+    try {
+      await api.interiorEnquiries.delete(enquiry.reference_id);
+      navigate('/interior-design-enquiries', {
+        replace: true,
+        state: {
+          notice: {
+            type: 'success',
+            text: `Deleted enquiry for ${enquiry.name} permanently.`,
+          },
+        },
+      });
+    } catch (err: any) {
+      setConfirmDeleteOpen(false);
+      setNotice({
+        type: 'error',
+        text: err.message || 'Failed to delete enquiry.',
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -180,13 +210,24 @@ const InteriorDesignEnquiryDetail: React.FC = () => {
           </div>
         </div>
 
-        <a
-          href={`tel:${enquiry.phone}`}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
-        >
-          <Phone size={16} />
-          Call Customer
-        </a>
+        <div className="flex items-center gap-3">
+          <a
+            href={`tel:${enquiry.phone}`}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
+          >
+            <Phone size={16} />
+            Call Customer
+          </a>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setConfirmDeleteOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white text-sm font-medium rounded-lg hover:bg-red-700 transition-colors shadow-sm disabled:opacity-60"
+          >
+            <Trash2 size={16} />
+            Delete
+          </button>
+        </div>
       </div>
 
       {/* Inline notification */}
@@ -278,6 +319,17 @@ const InteriorDesignEnquiryDetail: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={confirmDeleteOpen}
+        customerName={enquiry.name}
+        referenceId={enquiry.reference_id}
+        isDeleting={deleting}
+        onCancel={() => {
+          if (!deleting) setConfirmDeleteOpen(false);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 };

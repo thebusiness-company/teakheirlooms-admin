@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Calendar,
@@ -13,9 +13,11 @@ import {
   Phone,
   RefreshCw,
   Search,
+  Trash2,
   CheckCircle2,
   ArrowUpDown,
 } from 'lucide-react';
+import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 import { api } from '../services/api';
 import {
   InteriorDesignEnquiry,
@@ -57,6 +59,7 @@ const shortRef = (ref: string) => (ref.length > 8 ? `${ref.slice(0, 8)}...` : re
 
 const InteriorDesignEnquiries: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [enquiries, setEnquiries] = useState<InteriorDesignEnquiry[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -74,7 +77,17 @@ const InteriorDesignEnquiries: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingRef, setUpdatingRef] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<InteriorDesignEnquiry | null>(null);
+  const [deletingRef, setDeletingRef] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    const stateNotice = (location.state as { notice?: { type: 'success' | 'error'; text: string } } | null)?.notice;
+    if (stateNotice) {
+      setNotice(stateNotice);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -151,6 +164,37 @@ const InteriorDesignEnquiries: React.FC = () => {
       });
     } finally {
       setUpdatingRef(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || deletingRef) return;
+    const target = pendingDelete;
+    setDeletingRef(target.reference_id);
+    setNotice(null);
+    try {
+      await api.interiorEnquiries.delete(target.reference_id);
+      const isLastOnPage = enquiries.length === 1;
+      setEnquiries((prev) => prev.filter((item) => item.reference_id !== target.reference_id));
+      setTotalCount((prev) => Math.max(0, prev - 1));
+      setPendingDelete(null);
+      setNotice({
+        type: 'success',
+        text: `Deleted enquiry ${shortRef(target.reference_id)} permanently.`,
+      });
+      if (isLastOnPage && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else if (hasNext) {
+        fetchEnquiries();
+      }
+    } catch (err: any) {
+      setPendingDelete(null);
+      setNotice({
+        type: 'error',
+        text: err.message || 'Failed to delete enquiry.',
+      });
+    } finally {
+      setDeletingRef(null);
     }
   };
 
@@ -418,16 +462,33 @@ const InteriorDesignEnquiries: React.FC = () => {
                           </div>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate(`/interior-design-enquiries/${enquiry.reference_id}`);
-                            }}
-                            title="View details"
-                            className="p-2 rounded-full hover:bg-indigo-50 text-gray-400 hover:text-indigo-600"
-                          >
-                            <Eye size={18} />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/interior-design-enquiries/${enquiry.reference_id}`);
+                              }}
+                              title="View details"
+                              aria-label={`View enquiry for ${enquiry.name}`}
+                              className="p-2 rounded-full hover:bg-indigo-50 text-gray-400 hover:text-indigo-600"
+                            >
+                              <Eye size={18} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingRef === enquiry.reference_id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPendingDelete(enquiry);
+                              }}
+                              title="Delete enquiry"
+                              aria-label={`Delete enquiry for ${enquiry.name}`}
+                              className="p-2 rounded-full hover:bg-red-50 text-gray-400 hover:text-red-600 disabled:opacity-50"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -466,6 +527,17 @@ const InteriorDesignEnquiries: React.FC = () => {
           </>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDelete)}
+        customerName={pendingDelete?.name || ''}
+        referenceId={pendingDelete?.reference_id || ''}
+        isDeleting={Boolean(deletingRef)}
+        onCancel={() => {
+          if (!deletingRef) setPendingDelete(null);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 };
